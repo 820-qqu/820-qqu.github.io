@@ -1,0 +1,941 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>GameMode 与 GameState：职责、生命周期与复制边界 | 820-qqu 的博客</title><meta name="author" content="820-qqu"><meta name="copyright" content="820-qqu"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="GameMode &#x2F; GameState &#x2F; PlayerState 的分工、创建与复制边界，以及 48 道多人游戏框架面试题的分层整理。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="GameMode 与 GameState：职责、生命周期与复制边界">
+<meta property="og:url" content="https://820-qqu.github.io/2026/12/03/game-mode-game-state/index.html">
+<meta property="og:site_name" content="820-qqu 的博客">
+<meta property="og:description" content="GameMode &#x2F; GameState &#x2F; PlayerState 的分工、创建与复制边界，以及 48 道多人游戏框架面试题的分层整理。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://820-qqu.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2026-12-03T05:48:00.000Z">
+<meta property="article:modified_time" content="2026-12-03T06:18:42.593Z">
+<meta property="article:author" content="820-qqu">
+<meta property="article:tag" content="GameMode">
+<meta property="article:tag" content="GameState">
+<meta property="article:tag" content="网络同步">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://820-qqu.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "GameMode 与 GameState：职责、生命周期与复制边界",
+  "url": "https://820-qqu.github.io/2026/12/03/game-mode-game-state/",
+  "image": "https://820-qqu.github.io/img/butterfly-icon.png",
+  "datePublished": "2026-12-03T05:48:00.000Z",
+  "dateModified": "2026-12-03T06:18:42.593Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "820-qqu",
+      "url": "https://820-qqu.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.ico"><link rel="canonical" href="https://820-qqu.github.io/2026/12/03/game-mode-game-state/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css?v=5.7.0"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        const data = { value }
+
+        if (ttl != null) {
+          data.expiry = Date.now() + ttl * 86400000
+        }
+
+        localStorage.setItem(key, JSON.stringify(data))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          theme === 'dark' ? activateDarkMode() : theme === 'light' ? activateLightMode() : null
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'GameMode 与 GameState：职责、生命周期与复制边界',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><meta name="generator" content="Hexo 8.1.2"><style>mjx-container[jax="SVG"] {
+  direction: ltr;
+}
+
+mjx-container[jax="SVG"] > svg {
+  overflow: visible;
+}
+
+mjx-container[jax="SVG"][display="true"] {
+  display: block;
+  text-align: center;
+  margin: 1em 0;
+}
+
+mjx-container[jax="SVG"][justify="left"] {
+  text-align: left;
+}
+
+mjx-container[jax="SVG"][justify="right"] {
+  text-align: right;
+}
+
+g[data-mml-node="merror"] > g {
+  fill: red;
+  stroke: red;
+}
+
+g[data-mml-node="merror"] > rect[data-background] {
+  fill: yellow;
+  stroke: none;
+}
+
+g[data-mml-node="mtable"] > line[data-line] {
+  stroke-width: 70px;
+  fill: none;
+}
+
+g[data-mml-node="mtable"] > rect[data-frame] {
+  stroke-width: 70px;
+  fill: none;
+}
+
+g[data-mml-node="mtable"] > .mjx-dashed {
+  stroke-dasharray: 140;
+}
+
+g[data-mml-node="mtable"] > .mjx-dotted {
+  stroke-linecap: round;
+  stroke-dasharray: 0,140;
+}
+
+g[data-mml-node="mtable"] > svg {
+  overflow: visible;
+}
+
+[jax="SVG"] mjx-tool {
+  display: inline-block;
+  position: relative;
+  width: 0;
+  height: 0;
+}
+
+[jax="SVG"] mjx-tool > mjx-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+mjx-tool > mjx-tip {
+  display: inline-block;
+  padding: .2em;
+  border: 1px solid #888;
+  font-size: 70%;
+  background-color: #F8F8F8;
+  color: black;
+  box-shadow: 2px 2px 5px #AAAAAA;
+}
+
+g[data-mml-node="maction"][data-toggle] {
+  cursor: pointer;
+}
+
+mjx-status {
+  display: block;
+  position: fixed;
+  left: 1em;
+  bottom: 1em;
+  min-width: 25%;
+  padding: .2em .4em;
+  border: 1px solid #888;
+  font-size: 90%;
+  background-color: #F8F8F8;
+  color: black;
+}
+
+foreignObject[data-mjx-xml] {
+  font-family: initial;
+  line-height: normal;
+  overflow: visible;
+}
+
+.MathJax path {
+  stroke-width: 3;
+}
+
+mjx-container[display="true"] {
+  overflow: auto hidden;
+}
+
+mjx-container[display="true"] + br {
+  display: none;
+}
+</style></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">7</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">17</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">9</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 主页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">820-qqu 的博客</span></a><a class="nav-page-title" href="/"><span class="site-name">GameMode 与 GameState：职责、生命周期与复制边界</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 主页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">GameMode 与 GameState：职责、生命周期与复制边界</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-03T05:48:00.000Z" title="发表于 2026-12-03 13:48:00">2026-12-03</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-03T06:18:42.593Z" title="更新于 2026-12-03 14:18:42">2026-12-03</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E8%99%9A%E5%B9%BB5/">虚幻5</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E8%99%9A%E5%B9%BB5/%E9%9D%A2%E8%AF%95/">面试</a></span></div><div class="meta-secondline"></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p>整理自他人分享的笔记，非原创；原作者未署名。已按本站格式重排。</p>
+</blockquote>
+<p>GameMode 是这套框架里最容易被”背过类图”却答不清楚的一环：它只在服务器存在、不复制，那客户端需要知道的比赛状态该往哪放？这篇从职责切到数据归属，最后落到面试常问的生命周期、复制和架构题。</p>
+<span id="more"></span>
+
+<h2 id="1-GameMode-是什么？"><a href="#1-GameMode-是什么？" class="headerlink" title="1. GameMode 是什么？"></a>1. GameMode 是什么？</h2><p><code>GameMode</code>（或<code>GameModeBase</code>）是当前关卡/游戏模式的规则管理类，负责决定”这局游戏如何运行”。</p>
+<p>常见职责：</p>
+<ul>
+<li><p><strong>Class登记</strong>，GameMode里登记了游戏里基本需要的类型信息，在需要的时候通过UClass的反射可以自动<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=1669170&amp;content_type=Article&amp;match_order=1&amp;q=Spawn&amp;zhida_source=entity">Spawn</a>出相应的对象来添加进关卡中，决定使用哪个<code>GameState</code>、<code>PlayerController</code>、<code>HUD</code>、<code>PlayerState</code>、默认 Pawn等类。</p>
+</li>
+<li><p><strong>游戏内实体的Spawn</strong>，决定玩家进入关卡后生成什么 Pawn / Character。游戏的加载释放过程中涉及到的实体的产生，包括玩家Pawn和PlayerController，AIController也都是由GameMode负责。</p>
+</li>
+<li><p>管理玩家登录、离开以及重生流程。(完整的创建流程)</p>
+<ul>
+<li>**PreLogin **检查玩家是否允许加入，例如人数、封禁、密码</li>
+<li>**Login **登录成功，创建并初始化 PlayerController</li>
+<li>**PostLogin **玩家正式登录成功，服务器可以处理玩家加入逻辑</li>
+<li><strong>RestartPlayer</strong> 进入玩家重生流程</li>
+</ul>
+</li>
+<li><p>管理比赛规则，例如开始、结束、胜负条件、回合规则，一个游戏支不支持暂停，怎么重启等这些涉及到游戏内状态的操作也都是GameMode的工作之一，SetPause、ResartPlayer等函数可以控制相应逻辑。。</p>
+</li>
+<li><p>在服务器上执行权威性的游戏规则判断。</p>
+</li>
+</ul>
+<p>可以把它理解为：<strong>比赛规则的裁判和调度者</strong>。</p>
+<h3 id="GameMode-与-GameModeBase"><a href="#GameMode-与-GameModeBase" class="headerlink" title="GameMode 与 GameModeBase"></a>GameMode 与 GameModeBase</h3><table>
+<thead>
+<tr>
+<th>类</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>GameModeBase</code></td>
+<td>基础游戏模式，提供玩家加入<strong>登录流程</strong>、<strong>生成规则</strong>默认类、玩家生成等基础框架</td>
+</tr>
+<tr>
+<td><code>GameMode</code></td>
+<td>在 <code>GameModeBase</code> 基础上增加了<strong>比赛流程的”标准多人游戏”模式</strong>，例如 Match State（比赛状态），需要等待、开始比赛、比赛进行中、结束等流程</td>
+</tr>
+</tbody></table>
+<h3 id="如何选择：场景与建议"><a href="#如何选择：场景与建议" class="headerlink" title="如何选择：场景与建议"></a>如何选择：场景与建议</h3><p><strong>优先选择 <code>AGameModeBase</code> 的场景</strong></p>
+<ul>
+<li><strong>简单或非比赛制游戏</strong>：如单机冒险、解谜、沙盒建造，或没有明确“开局-结束”回合的游戏。</li>
+<li><strong>需要高度自定义流程</strong>：如果你的游戏流程（例如特殊的阶段划分、非线性的目标达成）与标准的 <code>WaitingToStart → InProgress → WaitingPostMatch</code> 模型不匹配，从轻量的 <code>AGameModeBase</code> 开始搭建往往更干净，避免去禁用或覆盖 <code>AGameMode</code> 的默认状态机逻辑。</li>
+</ul>
+<p><strong>选择 <code>AGameMode</code> 的场景</strong></p>
+<ul>
+<li><strong>标准多人竞技游戏</strong>：如射击、MOBA、对称对抗等。这类游戏天然需要“热身/等待 → 正式比赛 → 赛后结算”的明确阶段划分，<code>AGameMode</code> 的状态机为你省去了大量基础流程框架的编写工作。</li>
+</ul>
+<h2 id="AInfo-是什么？"><a href="#AInfo-是什么？" class="headerlink" title="AInfo 是什么？"></a>AInfo 是什么？</h2><p><code>AInfo</code> 是 Unreal Engine 中的一个 Actor 基类，主要用于表示<strong>不需要实体物理表现、主要负责保存信息或管理状态的对象</strong>。</p>
+<p>GameMode、GameState、PlayerState 等核心 Gameplay Framework 类都继承自 AInfo</p>
+<h3 id="AInfo-有什么特点？"><a href="#AInfo-有什么特点？" class="headerlink" title="AInfo 有什么特点？"></a>AInfo 有什么特点？</h3><p>主要理解三个方面：</p>
+<table>
+<thead>
+<tr>
+<th>特点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>继承自 AActor</td>
+<td>具有 Actor 的基本生命周期</td>
+</tr>
+<tr>
+<td>偏向信息管理</td>
+<td>通常不负责实体外观、物理表现</td>
+</tr>
+<tr>
+<td>可以参与网络复制</td>
+<td>具体是否复制取决于子类的网络配置</td>
+</tr>
+</tbody></table>
+<p>注意：<strong>AInfo 本身不意味着一定会复制，也不意味着它一定是全局唯一对象。</strong></p>
+<h3 id="GameMode"><a href="#GameMode" class="headerlink" title="GameMode"></a><code>GameMode</code></h3><p>作为 UE Gameplay Framework 的“规则权威入口”，和GameState两者通常配合使用</p>
+<table>
+<thead>
+<tr>
+<th>对象</th>
+<th>主要职责</th>
+<th>网络特点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>GameMode</strong></td>
+<td>游戏规则、玩家加入/离开、玩家生成、比赛流程</td>
+<td><strong>只存在于服务器</strong></td>
+</tr>
+<tr>
+<td><strong>GameState</strong></td>
+<td>保存并同步全局比赛状态，例如比赛时间、比分、当前阶段</td>
+<td>服务器拥有权威数据，并复制给客户端</td>
+</tr>
+</tbody></table>
+<h3 id="最重要的区别：GameMode-和-GameState"><a href="#最重要的区别：GameMode-和-GameState" class="headerlink" title="最重要的区别：GameMode 和 GameState"></a>最重要的区别：GameMode 和 GameState</h3><ul>
+<li><strong>GameMode：决定规则、执行规则。</strong> 服务器专属，不负责给客户端看；客户端上<strong>不存在</strong> <code>GameMode</code> 实例，指针为 <code>nullptr</code>。它是<strong>规则仲裁者</strong>，必须拥有最高权威，客户端不能直接访问或修改规则逻辑，以防作弊。</li>
+<li><strong>GameState：保存需要让所有玩家知道的公共游戏状态，<code>PlayerState</code> 列表等。<strong>可以复制到客户端。是</strong>共享状态容器</strong>，存在的意义就是让所有客户端能“看到”当前游戏进展到了哪一步。</li>
+<li><strong>PlayerState</strong>：每位玩家复制数据，<strong>必须在 Pawn 死亡/重生后存活</strong>，比如显示名、分数、Ping并且其他客户端能持续看到正确的玩家信息；</li>
+</ul>
+<blockquote>
+<p><strong>Controller 和 Pawn 要分离</strong></p>
+<p>架构题，答题锚点在于四个“生命周期/职责”层面的分离：Controller 生命周期长于 Pawn（死亡后存活，支持观战/复活/切换控制）、输入/相机/UI 归 Controller、物理表现归 Pawn、网络同步边界更清晰。</p>
+</blockquote>
+<p><strong>本质根因相同：Pawn 生命周期短且可替换，玩家身份/控制/状态生命周期更长。</strong><br><strong>但具体设计目的不同：Controller 分离是为了控制权与网络通道的持久化；PlayerState 分离是为了玩家复制数据的持久化与公共可见性。</strong></p>
+<p>例如：</p>
+<ul>
+<li>“比赛是否允许开始？”——由 GameMode 判断。</li>
+<li>“当前比赛剩余时间是多少？”——可以保存在 GameState 并复制。</li>
+<li>“当前比分是多少？”——通常保存在 GameState。</li>
+<li>“某玩家是否有资格重生？”——由服务器上的 GameMode或相关权威逻辑判断。</li>
+<li>“所有玩家当前看到的比赛阶段是什么？”——由 GameState同步给客户端。</li>
+</ul>
+<blockquote>
+<p>不要把 GameMode当成客户端都能访问的公共数据容器。客户端通常不能直接取得服务器上的GameMode 实例。</p>
+</blockquote>
+<h2 id="为什么-GameMode-只存在于服务器？"><a href="#为什么-GameMode-只存在于服务器？" class="headerlink" title="为什么 GameMode 只存在于服务器？"></a>为什么 GameMode 只存在于服务器？</h2><p>因为多人游戏采用服务器权威机制。</p>
+<p>服务器负责管理游戏规则，客户端只能向服务器发送请求，不能直接决定游戏结果。</p>
+<p>例如：</p>
+<ul>
+<li>玩家请求重生。</li>
+<li>服务器判断是否允许重生。</li>
+<li>GameMode 执行重生逻辑。</li>
+<li>服务器生成 Pawn。</li>
+<li>Pawn 通过网络复制同步到客户端。</li>
+</ul>
+<p>这样可以避免客户端直接修改游戏规则，保证游戏状态的一致性。</p>
+<h3 id="这意味着什么？"><a href="#这意味着什么？" class="headerlink" title="这意味着什么？"></a>这意味着什么？</h3><ul>
+<li>服务器可以获取并使用当前 GameMode。</li>
+<li>客户端不能依赖 <code>Get Game Mode</code> 获取一个可用的服务器 GameMode 实例。</li>
+<li>不要把必须由客户端显示的公共数据只保存在 GameMode 中。</li>
+<li>客户端需要请求服务器执行规则时，应通过合适的网络 Actor 发起 ServerRPC。</li>
+</ul>
+<h2 id="面经真题"><a href="#面经真题" class="headerlink" title="面经真题"></a>面经真题</h2><p><strong>“GameMode、GameState、PlayerState 在多人游戏中的复制行为有何不同？”</strong><br>标准答案的核心就一句：GameMode 仅服务器、不复制；GameState 和 PlayerState 从服务器复制到客户端。但真正区分深度的追问是：<strong>“客户端看不到 GameMode，那客户端需要知道的东西该往哪放？”</strong> 答案是 GameState（全局共享）或 PlayerState（每玩家公开数据），并且要主动提到客户端拿到 GameMode 是 <code>nullptr</code>。</p>
+<p><strong>“PlayerState 和 GameState 的区别？分别在你的项目里存了什么？”</strong><br>面试官不满足于“GameState 放全局、PlayerState 放个人”，紧接着的追问是：<strong>“为什么某个东西存在 Character 和存在 PlayerState 里不一样？”</strong> 面经里候选人的复盘非常到位：结合生命周期回答——PlayerState 的生命周期是整个关卡，Character 是单局；如果玩家死了但想继续观战且不丢数据，就必须放 PlayerState，而且 PlayerState 跟着 Controller 走。</p>
+<h2 id="生命周期-存在范围-所有权-复制边界"><a href="#生命周期-存在范围-所有权-复制边界" class="headerlink" title="生命周期 + 存在范围 + 所有权 + 复制边界"></a>生命周期 + 存在范围 + 所有权 + 复制边界</h2><p><strong>“这个数据客户端要不要看到？要不要跨死亡保留？谁有权威修改？</strong></p>
+<p>如果被问到“某个状态该放哪”，一个能让面试官看出你“理解框架”而不是“背过类图”的回答结构是：</p>
+<blockquote>
+<p><strong>先问客户端要不要看到</strong> → 不需要：放 GameMode（仅服务器）或者GameState。需要：进入下一步。</p>
+<p><strong>再问要不要跨 Pawn 死亡存活</strong> → 不需要：放 Pawn。需要：进入下一步。</p>
+<p><strong>再问是“每个玩家的数据”还是“全局数据”</strong> → 每玩家：PlayerState。全局：GameState。</p>
+<p><strong>最后收紧复制边界</strong> → 是否所有客户端都需要？如果只给拥有者，用 <code>COND_OwnerOnly</code> 或放 PlayerController。</p>
+</blockquote>
+<p>这套判断链，比孤立地记住“GameState 放比分、PlayerState 放击杀数”有价值得多，因为它让你在面对<strong>框架没有直接覆盖的新状态</strong>时，仍然能做出前后一致的归属决策。</p>
+<h2 id="记忆口诀"><a href="#记忆口诀" class="headerlink" title="记忆口诀"></a>记忆口诀</h2><ul>
+<li><strong>GameMode：定规则、管流程、管生成；只在服务器。</strong></li>
+<li><strong>GameState：存全局比赛状态；负责让客户端知道公共状态。</strong></li>
+<li><strong>PlayerController：代表玩家控制端；处理输入并向服务器发请求。</strong></li>
+<li><strong>PlayerState：存玩家个人且需要公开同步的信息。</strong></li>
+<li><strong>Pawn / Character：真正被控制、执行角色行为的实体。</strong></li>
+<li><strong>GameInstance：跨关卡保存本地会话数据，不自动网络同步。</strong></li>
+</ul>
+<h2 id="一、生命周期与创建时机（进阶基础）"><a href="#一、生命周期与创建时机（进阶基础）" class="headerlink" title="一、生命周期与创建时机（进阶基础）"></a>一、生命周期与创建时机（进阶基础）</h2><p>这类题目很常见，因为很多人只会背三个类的职责，却解释不清它们什么时候创建、什么时候销毁。</p>
+<table>
+<thead>
+<tr>
+<th>面试题</th>
+<th>主要考察点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1. GameMode、GameState、PlayerState 分别在什么时候创建？</td>
+<td>世界初始化、玩家登录流程</td>
+</tr>
+<tr>
+<td>2. 一个玩家加入服务器时，完整的创建流程是什么？</td>
+<td><code>PreLogin</code>、<code>Login</code>、<code>PostLogin</code></td>
+</tr>
+<tr>
+<td>3. <code>PostLogin</code> 和 <code>BeginPlay</code> 有什么区别？</td>
+<td>玩家登录成功与 Actor 生命周期</td>
+</tr>
+<tr>
+<td>4. 玩家死亡后重新生成，PlayerState 会重新创建吗？</td>
+<td>Pawn 与 PlayerState 生命周期</td>
+</tr>
+<tr>
+<td>5. 玩家退出服务器后，PlayerState 会发生什么？</td>
+<td><code>Logout</code>、PlayerArray 更新</td>
+</tr>
+<tr>
+<td>6. 玩家中途加入正在进行的比赛，会经历什么流程？</td>
+<td>Late Join、初始状态同步</td>
+</tr>
+<tr>
+<td>7. 切换关卡后，GameMode 和 GameState 会保留吗？</td>
+<td>World 生命周期、Travel</td>
+</tr>
+<tr>
+<td>8. 普通 Travel 和 Seamless Travel 对玩家状态有什么影响？</td>
+<td>无缝切换、状态迁移</td>
+</tr>
+</tbody></table>
+<p><strong>其中第 2 题建议重点掌握。</strong></p>
+<p>一个典型的玩家加入服务器流程可以这样理解：</p>
+<p><strong>客户端请求加入服务器</strong></p>
+<p><strong>PreLogin</strong></p>
+<p>检查是否允许加入</p>
+<p><strong>Login</strong></p>
+<p>创建并初始化玩家连接相关对象</p>
+<p><strong>PostLogin</strong></p>
+<p>登录成功后的服务器处理</p>
+<p><strong>HandleStartingNewPlayer</strong></p>
+<p><strong>RestartPlayer</strong></p>
+<p>生成 Pawn 并进行 Possess</p>
+<p>注意：这是典型流程，实际还会受到观战、延迟加入、无缝旅行以及自定义生成逻辑影响。官方文档对这些 GameMode 生命周期函数有明确说明。</p>
+<h2 id="二、网络同步与复制（高频进阶）"><a href="#二、网络同步与复制（高频进阶）" class="headerlink" title="二、网络同步与复制（高频进阶）"></a>二、网络同步与复制（高频进阶）</h2><p>这一部分尤其值得你重点准备，因为它能直接区分只会使用蓝图和真正理解多人网络机制的人。</p>
+<table>
+<thead>
+<tr>
+<th>面试题</th>
+<th>主要考察点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>9. 为什么 GameMode 不需要设置 Replicates，也能管理多人游戏？</td>
+<td>服务器权威模型</td>
+</tr>
+<tr>
+<td>10. 客户端能不能直接 Get GameMode？为什么？</td>
+<td>GameMode 实例的网络可见性</td>
+</tr>
+<tr>
+<td>11. GameState 的变量修改后，客户端是如何收到更新的？</td>
+<td>属性复制</td>
+</tr>
+<tr>
+<td>12. PlayerState 的变量如何同步给其他玩家？</td>
+<td>Replicated、RepNotify</td>
+</tr>
+<tr>
+<td>13. PlayerArray 是怎么维护的？它本身是否直接复制？</td>
+<td>PlayerState 注册与集合维护</td>
+</tr>
+<tr>
+<td>14. GameState 和 PlayerState 的复制范围有什么区别？</td>
+<td>全局状态与玩家状态</td>
+</tr>
+<tr>
+<td>15. 如果客户端修改 PlayerState 中的分数，服务器会同步吗？</td>
+<td>服务器权威、客户端请求</td>
+</tr>
+<tr>
+<td>16. GameState 中能否调用 Multicast RPC？有什么限制？</td>
+<td>RPC 执行条件、Actor 所有权</td>
+</tr>
+<tr>
+<td>17. 为什么有些数据适合 RepNotify，而有些数据只需要 Replicated？</td>
+<td>状态同步与变化响应</td>
+</tr>
+<tr>
+<td>18. PlayerState 的数据是否一定会同步给所有客户端？</td>
+<td>网络相关性、复制条件</td>
+</tr>
+</tbody></table>
+<p>这里有几个特别容易被追问的点：</p>
+<p><strong>问题 A：GameMode 不复制，客户端如何知道比赛开始了？</strong></p>
+<p>回答思路：</p>
+<ul>
+<li>GameMode 在服务器上控制比赛规则。</li>
+<li>GameState 保存需要让客户端知道的比赛状态。</li>
+<li>服务器更新 GameState 的复制变量。</li>
+<li>客户端收到属性更新后，通过 RepNotify 或其他逻辑刷新 UI。</li>
+</ul>
+<p><strong>问题 B：PlayerArray 是不是一个直接复制的数组？</strong></p>
+<p>不能简单回答“是”。</p>
+<p>更准确地说，PlayerArray 是 GameState 维护的 PlayerState 集合，PlayerState Actor 自身进行网络复制，并通过框架机制加入或移出集合。不要把它理解为普通数组整体通过一个属性复制过程发送。</p>
+<p><strong>问题 C：客户端调用 Set Score，为什么不能直接修改服务器分数？</strong></p>
+<p>因为客户端本地修改不等于服务器权威数据修改。</p>
+<p>正确流程：</p>
+<p>客户端请求修改分数</p>
+<p>Server RPC</p>
+<p>服务器验证请求</p>
+<p>服务器修改 PlayerState</p>
+<p>属性复制</p>
+<p>所有相关客户端更新分数</p>
+<h2 id="三、数据架构设计（非常考验理解）"><a href="#三、数据架构设计（非常考验理解）" class="headerlink" title="三、数据架构设计（非常考验理解）"></a>三、数据架构设计（非常考验理解）</h2><p>这一部分是我认为最值得你花时间练习的。</p>
+<p>面试官通常会给你一个需求，让你决定数据应该放在哪里，并解释理由。</p>
+<table>
+<thead>
+<tr>
+<th>面试题</th>
+<th>推荐思考方向</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>19. 玩家击杀数应该放 GameState 还是 PlayerState？</td>
+<td>玩家个人数据</td>
+</tr>
+<tr>
+<td>20. 全队总分应该放在哪里？</td>
+<td>全局比赛数据</td>
+</tr>
+<tr>
+<td>21. 玩家血量应该放 PlayerState 还是 Character？</td>
+<td>角色生命周期与数据用途</td>
+</tr>
+<tr>
+<td>22. 玩家背包应该放在哪里？</td>
+<td>是否跨死亡保留、隐私性</td>
+</tr>
+<tr>
+<td>23. 玩家复活次数应该放在哪里？</td>
+<td>比赛期间玩家状态</td>
+</tr>
+<tr>
+<td>24. 当前比赛剩余时间应该放在哪里？</td>
+<td>全局共享状态</td>
+</tr>
+<tr>
+<td>25. 玩家是否有资格复活应该放在哪里？</td>
+<td>服务器规则</td>
+</tr>
+<tr>
+<td>26. 玩家断线重连后，如何恢复原来的数据？</td>
+<td>持久化、身份识别、重连机制</td>
+</tr>
+<tr>
+<td>27. 为什么不把所有玩家数据都放进 GameState？</td>
+<td>职责划分、扩展性</td>
+</tr>
+<tr>
+<td>28. 为什么不把所有数据都放进 PlayerState？</td>
+<td>全局数据与个人数据边界</td>
+</tr>
+</tbody></table>
+<p>这里有一道很典型的综合题：</p>
+<p><strong>设计一个 5V5 FPS 游戏的玩家数据架构。</strong></p>
+<p>可以这样回答：</p>
+<table>
+<thead>
+<tr>
+<th>数据</th>
+<th>放置位置</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>当前角色血量</td>
+<td>Character</td>
+<td>当前角色状态</td>
+</tr>
+<tr>
+<td>玩家击杀数</td>
+<td>PlayerState</td>
+<td>玩家个人比赛数据</td>
+</tr>
+<tr>
+<td>玩家死亡数</td>
+<td>PlayerState</td>
+<td>玩家个人比赛数据</td>
+</tr>
+<tr>
+<td>玩家队伍 ID</td>
+<td>PlayerState</td>
+<td>玩家比赛身份</td>
+</tr>
+<tr>
+<td>队伍总分</td>
+<td>GameState</td>
+<td>全局共享数据</td>
+</tr>
+<tr>
+<td>比赛剩余时间</td>
+<td>GameState</td>
+<td>所有玩家都需要知道</td>
+</tr>
+<tr>
+<td>胜利条件判断</td>
+<td>GameMode</td>
+<td>服务器比赛规则</td>
+</tr>
+<tr>
+<td>是否允许复活</td>
+<td>GameMode</td>
+<td>服务器规则判断</td>
+</tr>
+<tr>
+<td>玩家私人背包内容</td>
+<td>服务器权威数据对象</td>
+<td>依据隐私和生命周期决定复制范围</td>
+</tr>
+</tbody></table>
+<p>注意：表格是常见设计，不是引擎强制规定。比如血量也可以放在其他组件或状态对象中，关键是说明生命周期和网络同步需求。</p>
+<h2 id="四、真实多人游戏场景题（更偏实战）"><a href="#四、真实多人游戏场景题（更偏实战）" class="headerlink" title="四、真实多人游戏场景题（更偏实战）"></a>四、真实多人游戏场景题（更偏实战）</h2><p>这些题目通常不会直接问定义，而是给你一个故障或者需求，让你设计解决方案。</p>
+<table>
+<thead>
+<tr>
+<th>面试题</th>
+<th>主要考察点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>29. 玩家 A 击杀玩家 B，如何让所有客户端的击杀数同步？</td>
+<td>PlayerState、服务器权威</td>
+</tr>
+<tr>
+<td>30. 玩家 B 死亡后，如何让所有客户端看到死亡状态？</td>
+<td>Pawn 状态、动画与复制</td>
+</tr>
+<tr>
+<td>31. 比赛结束后，如何让所有客户端同时显示结算界面？</td>
+<td>GameMode、GameState</td>
+</tr>
+<tr>
+<td>32. 玩家中途加入，如何获取当前比分和比赛时间？</td>
+<td>初始属性同步</td>
+</tr>
+<tr>
+<td>33. 玩家离开后，如何更新排行榜？</td>
+<td>Logout、PlayerArray</td>
+</tr>
+<tr>
+<td>34. 两个客户端同时击杀最后一个敌人，如何避免重复结算？</td>
+<td>服务器权威、状态锁定</td>
+</tr>
+<tr>
+<td>35. 玩家断线重连，如何恢复击杀数、队伍和背包？</td>
+<td>持久化、重连身份</td>
+</tr>
+<tr>
+<td>36. 观战玩家如何获取所有玩家的公开信息？</td>
+<td>PlayerState、GameState</td>
+</tr>
+<tr>
+<td>37. 如何实现服务器统一控制比赛开始和结束？</td>
+<td>Match State</td>
+</tr>
+<tr>
+<td>38. 如何实现不同地图使用不同 GameMode？</td>
+<td>GameMode Override、ServerTravel</td>
+</tr>
+</tbody></table>
+<p>其中第 34 题很有含金量。</p>
+<p>例如两个客户端几乎同时触发击杀，服务器必须保证：</p>
+<ol>
+<li>由服务器验证击杀是否合法。</li>
+<li>服务器检查比赛是否已经结束。</li>
+<li>服务器只允许一次结算。</li>
+<li>更新 GameState 的比分或比赛状态。</li>
+<li>通过复制让客户端更新 UI。</li>
+</ol>
+<p>不能让每个客户端各自判断比赛是否结束，否则容易出现重复结算。</p>
+<h2 id="五、源码与底层机制题（高级）"><a href="#五、源码与底层机制题（高级）" class="headerlink" title="五、源码与底层机制题（高级）"></a>五、源码与底层机制题（高级）</h2><p>如果面试岗位偏 UE 客户端开发、游戏框架开发，这些问题也值得准备。</p>
+<table>
+<thead>
+<tr>
+<th>面试题</th>
+<th>主要考察点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>39. GameModeBase 和 GameMode 有什么区别？</td>
+<td>比赛状态机</td>
+</tr>
+<tr>
+<td>40. GameStateBase 和 GameState 有什么区别？</td>
+<td>MatchState、ElapsedTime 等</td>
+</tr>
+<tr>
+<td>41. 为什么使用 GameMode 时，通常也会配套使用 GameState？</td>
+<td>匹配的比赛状态机制</td>
+</tr>
+<tr>
+<td>42. GameMode 是如何决定使用哪个 Pawn Class 的？</td>
+<td>DefaultPawnClass、RestartPlayer</td>
+</tr>
+<tr>
+<td>43. GameMode 如何处理玩家登录和退出？</td>
+<td>Login、Logout</td>
+</tr>
+<tr>
+<td>44. GameState 如何获得服务器同步时间？</td>
+<td>GetServerWorldTimeSeconds</td>
+</tr>
+<tr>
+<td>45. PlayerState 与 PlayerController 是什么关系？</td>
+<td>玩家状态与控制对象</td>
+</tr>
+<tr>
+<td>46. 为什么其他客户端能看到某玩家的 PlayerState，却通常不能获取他的 PlayerController？</td>
+<td>网络对象存在范围</td>
+</tr>
+<tr>
+<td>47. Seamless Travel 时如何保留玩家状态？</td>
+<td>CopyProperties、OverrideWith 等机制</td>
+</tr>
+<tr>
+<td>48. PlayerState 的复制条件能否设置为 OwnerOnly？会有什么影响？</td>
+<td>复制条件与信息可见性</td>
+</tr>
+</tbody></table>
+<p>官方文档明确区分了 GameMode 与 GameModeBase 的比赛状态机功能，也介绍了 GameState 的服务器时间接口。</p>
+<h2 id="六、建议优先掌握的-10-道进阶题"><a href="#六、建议优先掌握的-10-道进阶题" class="headerlink" title="六、建议优先掌握的 10 道进阶题"></a>六、建议优先掌握的 10 道进阶题</h2><p>如果准备面试时间有限，不用一次啃完 48 道，先把下面 10 道搞透：</p>
+<ol>
+<li>GameMode、GameState、PlayerState 的创建和销毁时机？（生命周期）</li>
+<li>玩家加入服务器时，PreLogin、Login、PostLogin 的执行顺序？（登录流程）</li>
+<li>玩家死亡重生后，PlayerState 为什么通常不会重新创建？（生命周期）</li>
+<li>为什么 GameMode 不复制，客户端仍然能知道比赛状态？（网络同步）</li>
+<li>PlayerArray 是怎么维护的？它本身是否直接复制？（复制机制）</li>
+<li>Replicated 和 RepNotify 有什么区别？（属性复制）</li>
+<li>击杀数、血量、队伍分数、比赛时间分别放在哪里？（数据架构）</li>
+<li>客户端请求修改 PlayerState 分数，应该怎么实现？（服务器权威）</li>
+<li>如何实现比赛结束后所有客户端同时显示结算 UI？（多人实战）</li>
+<li>Seamless Travel 后如何保留玩家状态？（高级生命周期）</li>
+</ol>
+<h2 id="七、推荐的官方复习资料"><a href="#七、推荐的官方复习资料" class="headerlink" title="七、推荐的官方复习资料"></a>七、推荐的官方复习资料</h2><p>下面这几份资料比只看面经更有价值：</p>
+<ul>
+<li><a target="_blank" rel="noopener" href="https://dev.epicgames.com/documentation/en-us/unreal-engine/game-mode-and-game-state-in-unreal-engine?utm_source=chatgpt.com">Game Mode and Game State 官方文档</a>：GameMode、GameState、登录生命周期。</li>
+<li><a target="_blank" rel="noopener" href="https://dev.epicgames.com/documentation/unreal-engine/gameplay-framework-quick-reference-in-unreal-engine?lang=en-US&amp;utm_source=chatgpt.com">Gameplay Framework Quick Reference</a>：Gameplay Framework 各类职责对比。</li>
+<li><a target="_blank" rel="noopener" href="https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-overview-for-unreal-engine?utm_source=chatgpt.com">Networking Overview</a>：服务器权威、属性复制、网络机制。</li>
+<li><a target="_blank" rel="noopener" href="https://dev.epicgames.com/documentation/unreal-engine/game-mode-and-game-state-in-unreal-engine?lang=en-US&amp;utm_source=chatgpt.com">GameMode 与 Match State</a>：比赛状态机和 GameMode/GameState 配套关系。</li>
+</ul>
+</article><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/GameMode/">GameMode</a><a class="post-meta__tags" href="/tags/GameState/">GameState</a><a class="post-meta__tags" href="/tags/%E7%BD%91%E7%BB%9C%E5%90%8C%E6%AD%A5/">网络同步</a></div><div class="post-share"><div class="social-share" data-image="/img/butterfly-icon.png" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/2026/12/03/ue5-blueprint-communication/" title="虚幻5 五种蓝图通信方式对比"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">虚幻5 五种蓝图通信方式对比</div></div><div class="info-2"><div class="info-item-1">直接引用、Cast、蓝图接口、事件分发器、函数库五种通信方式的耦合度、性能、适用场景与坑，附一套选择决策树。</div></div></div></a><a class="pagination-related" href="/2026/12/03/ue5-rpc-vs-replication/" title="RPC 与属性复制：为什么倒计时总慢一格"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">RPC 与属性复制：为什么倒计时总慢一格</div></div><div class="info-2"><div class="info-item-1">服务器一帧内 RPC 与属性谁先入包，决定了客户端为什么总是先拿到旧值；附三种修法和一个看起来能解决其实不行的做法。</div></div></div></a></nav></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">820-qqu</div><div class="author-info-description">图形学与编程笔记</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">7</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">17</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">9</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/820-qqu"><i class="fab fa-github"></i><span>Follow Me</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">记录图形学与编程笔记。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#1-GameMode-%E6%98%AF%E4%BB%80%E4%B9%88%EF%BC%9F"><span class="toc-number">1.</span> <span class="toc-text">1. GameMode 是什么？</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#GameMode-%E4%B8%8E-GameModeBase"><span class="toc-number">1.1.</span> <span class="toc-text">GameMode 与 GameModeBase</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%A6%82%E4%BD%95%E9%80%89%E6%8B%A9%EF%BC%9A%E5%9C%BA%E6%99%AF%E4%B8%8E%E5%BB%BA%E8%AE%AE"><span class="toc-number">1.2.</span> <span class="toc-text">如何选择：场景与建议</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#AInfo-%E6%98%AF%E4%BB%80%E4%B9%88%EF%BC%9F"><span class="toc-number">2.</span> <span class="toc-text">AInfo 是什么？</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#AInfo-%E6%9C%89%E4%BB%80%E4%B9%88%E7%89%B9%E7%82%B9%EF%BC%9F"><span class="toc-number">2.1.</span> <span class="toc-text">AInfo 有什么特点？</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#GameMode"><span class="toc-number">2.2.</span> <span class="toc-text">GameMode</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%9C%80%E9%87%8D%E8%A6%81%E7%9A%84%E5%8C%BA%E5%88%AB%EF%BC%9AGameMode-%E5%92%8C-GameState"><span class="toc-number">2.3.</span> <span class="toc-text">最重要的区别：GameMode 和 GameState</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%BA%E4%BB%80%E4%B9%88-GameMode-%E5%8F%AA%E5%AD%98%E5%9C%A8%E4%BA%8E%E6%9C%8D%E5%8A%A1%E5%99%A8%EF%BC%9F"><span class="toc-number">3.</span> <span class="toc-text">为什么 GameMode 只存在于服务器？</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E8%BF%99%E6%84%8F%E5%91%B3%E7%9D%80%E4%BB%80%E4%B9%88%EF%BC%9F"><span class="toc-number">3.1.</span> <span class="toc-text">这意味着什么？</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E9%9D%A2%E7%BB%8F%E7%9C%9F%E9%A2%98"><span class="toc-number">4.</span> <span class="toc-text">面经真题</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F-%E5%AD%98%E5%9C%A8%E8%8C%83%E5%9B%B4-%E6%89%80%E6%9C%89%E6%9D%83-%E5%A4%8D%E5%88%B6%E8%BE%B9%E7%95%8C"><span class="toc-number">5.</span> <span class="toc-text">生命周期 + 存在范围 + 所有权 + 复制边界</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E8%AE%B0%E5%BF%86%E5%8F%A3%E8%AF%80"><span class="toc-number">6.</span> <span class="toc-text">记忆口诀</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F%E4%B8%8E%E5%88%9B%E5%BB%BA%E6%97%B6%E6%9C%BA%EF%BC%88%E8%BF%9B%E9%98%B6%E5%9F%BA%E7%A1%80%EF%BC%89"><span class="toc-number">7.</span> <span class="toc-text">一、生命周期与创建时机（进阶基础）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E7%BD%91%E7%BB%9C%E5%90%8C%E6%AD%A5%E4%B8%8E%E5%A4%8D%E5%88%B6%EF%BC%88%E9%AB%98%E9%A2%91%E8%BF%9B%E9%98%B6%EF%BC%89"><span class="toc-number">8.</span> <span class="toc-text">二、网络同步与复制（高频进阶）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E6%95%B0%E6%8D%AE%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1%EF%BC%88%E9%9D%9E%E5%B8%B8%E8%80%83%E9%AA%8C%E7%90%86%E8%A7%A3%EF%BC%89"><span class="toc-number">9.</span> <span class="toc-text">三、数据架构设计（非常考验理解）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E7%9C%9F%E5%AE%9E%E5%A4%9A%E4%BA%BA%E6%B8%B8%E6%88%8F%E5%9C%BA%E6%99%AF%E9%A2%98%EF%BC%88%E6%9B%B4%E5%81%8F%E5%AE%9E%E6%88%98%EF%BC%89"><span class="toc-number">10.</span> <span class="toc-text">四、真实多人游戏场景题（更偏实战）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E6%BA%90%E7%A0%81%E4%B8%8E%E5%BA%95%E5%B1%82%E6%9C%BA%E5%88%B6%E9%A2%98%EF%BC%88%E9%AB%98%E7%BA%A7%EF%BC%89"><span class="toc-number">11.</span> <span class="toc-text">五、源码与底层机制题（高级）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%BB%BA%E8%AE%AE%E4%BC%98%E5%85%88%E6%8E%8C%E6%8F%A1%E7%9A%84-10-%E9%81%93%E8%BF%9B%E9%98%B6%E9%A2%98"><span class="toc-number">12.</span> <span class="toc-text">六、建议优先掌握的 10 道进阶题</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E6%8E%A8%E8%8D%90%E7%9A%84%E5%AE%98%E6%96%B9%E5%A4%8D%E4%B9%A0%E8%B5%84%E6%96%99"><span class="toc-number">13.</span> <span class="toc-text">七、推荐的官方复习资料</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/03/ue5-blueprint-communication/" title="虚幻5 五种蓝图通信方式对比">虚幻5 五种蓝图通信方式对比</a><time datetime="2026-12-03T06:01:00.000Z" title="发表于 2026-12-03 14:01:00">2026-12-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/03/game-mode-game-state/" title="GameMode 与 GameState：职责、生命周期与复制边界">GameMode 与 GameState：职责、生命周期与复制边界</a><time datetime="2026-12-03T05:48:00.000Z" title="发表于 2026-12-03 13:48:00">2026-12-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/03/ue5-rpc-vs-replication/" title="RPC 与属性复制：为什么倒计时总慢一格">RPC 与属性复制：为什么倒计时总慢一格</a><time datetime="2026-12-03T05:46:00.000Z" title="发表于 2026-12-03 13:46:00">2026-12-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/02/ue-actor-no-transform/" title="为什么 UE 的 Actor 没有 Transform">为什么 UE 的 Actor 没有 Transform</a><time datetime="2026-12-02T04:52:00.000Z" title="发表于 2026-12-02 12:52:00">2026-12-02</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/11/05/UE5-Dissolving-Effect/" title="虚幻5溶解材质效果">虚幻5溶解材质效果</a><time datetime="2026-11-05T11:26:00.000Z" title="发表于 2026-11-05 19:26:00">2026-11-05</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 820-qqu</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 8.1.2</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.7.0</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.0"></script><script src="/js/main.js?v=5.7.0"></script><div class="js-pjax"></div><script id="canvas_nest" defer="defer" color="144,238,144" opacity="0.65" zIndex="-1" count="150" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script>(() => {
+  const option = {"data-domains":"820-qqu.github.io"}
+  const config = {"site_uv":false,"site_pv":false,"page_pv":false,"token":null}
+
+  const runTrack = () => {
+    if (typeof umami !== 'undefined' && typeof umami.track === 'function') {
+      umami.track(props => ({ ...props, url: window.location.pathname, title: GLOBAL_CONFIG_SITE.title }))
+    } else {
+      console.warn('Umami Analytics: umami.track is not available')
+    }
+  }
+
+  const loadUmamiJS = () => {
+    btf.getScript('https://cloud.umami.is/script.js', {
+      'data-website-id': 'b545a9e6-67a6-4a9b-909e-298c78f714ff',
+      'data-auto-track': 'false',
+      ...option
+    }).then(() => {
+      runTrack()
+    }).catch(error => {
+      console.error('Umami Analytics: Error loading script', error)
+    })
+  }
+
+  const extractValue = stat => (stat && typeof stat.value !== 'undefined') ? stat.value : stat
+
+  const getData = async (isPost) => {
+    try {
+      const now = Date.now()
+      const pathQuery = isPost ? `&url=${window.location.pathname}&path=${window.location.pathname}` : ''
+      const headers = {
+        'Accept': 'application/json',
+        [false ? 'Authorization' : 'x-umami-api-key']: false ? `Bearer ${config.token}` : config.token
+      }
+
+      const res = await fetch(`https://api.umami.is/v1/websites/b545a9e6-67a6-4a9b-909e-298c78f714ff/stats?startAt=0000000000&endAt=${now}${pathQuery}`, {
+        method: 'GET',
+        headers
+      })
+
+      if (!res.ok) {
+        throw new Error(`HTTP error! status: ${res.status}`)
+      }
+
+      return await res.json()
+    } catch (error) {
+      console.error('Umami Analytics: Failed to fetch data', error)
+      throw error
+    }
+  }
+
+  const insertData = async () => {
+    try {
+      const tasks = []
+
+      if (GLOBAL_CONFIG_SITE.pageType === 'post' && config.page_pv) {
+        tasks.push((async () => {
+          const pagePV = document.getElementById('umamiPV')
+          if (pagePV) {
+            const data = await getData(true)
+            if (data && data.pageviews) {
+              pagePV.textContent = extractValue(data.pageviews)
+            } else {
+              console.warn('Umami Analytics: Invalid page view data received')
+            }
+          }
+        })())
+      }
+
+      if (config.site_uv || config.site_pv) {
+        tasks.push((async () => {
+          const data = await getData(false)
+
+          if (config.site_uv) {
+            const siteUV = document.getElementById('umami-site-uv')
+            if (siteUV && data && data.visitors) {
+              siteUV.textContent = extractValue(data.visitors)
+            } else if (siteUV) {
+              console.warn('Umami Analytics: Invalid site UV data received')
+            }
+          }
+
+          if (config.site_pv) {
+            const sitePV = document.getElementById('umami-site-pv')
+            if (sitePV && data && data.pageviews) {
+              sitePV.textContent = extractValue(data.pageviews)
+            } else if (sitePV) {
+              console.warn('Umami Analytics: Invalid site PV data received')
+            }
+          }
+        })())
+      }
+
+      await Promise.all(tasks)
+    } catch (error) {
+      console.error('Umami Analytics: Failed to insert data', error)
+    }
+  }
+
+  btf.addGlobalFn('pjaxComplete', runTrack, 'umami_analytics_run_track')
+  btf.addGlobalFn('pjaxComplete', insertData, 'umami_analytics_insert')
+
+  loadUmamiJS()
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', insertData)
+  } else {
+    setTimeout(insertData, 100)
+  }
+})()</script></div></body></html>

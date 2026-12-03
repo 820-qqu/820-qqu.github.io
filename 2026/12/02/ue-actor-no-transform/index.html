@@ -1,0 +1,523 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>为什么 UE 的 Actor 没有 Transform | 820-qqu 的博客</title><meta name="author" content="820-qqu"><meta name="copyright" content="820-qqu"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="UE 把 Transform 从 Actor 上摘掉之后，代价被挪到了哪里——外置的父子关系、掉进判空里的不变量，以及和 Unity、ECS 的对比。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="为什么 UE 的 Actor 没有 Transform">
+<meta property="og:url" content="https://820-qqu.github.io/2026/12/02/ue-actor-no-transform/index.html">
+<meta property="og:site_name" content="820-qqu 的博客">
+<meta property="og:description" content="UE 把 Transform 从 Actor 上摘掉之后，代价被挪到了哪里——外置的父子关系、掉进判空里的不变量，以及和 Unity、ECS 的对比。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://820-qqu.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2026-12-02T04:52:00.000Z">
+<meta property="article:modified_time" content="2026-12-03T06:18:05.776Z">
+<meta property="article:author" content="820-qqu">
+<meta property="article:tag" content="Actor">
+<meta property="article:tag" content="Transform">
+<meta property="article:tag" content="组件">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://820-qqu.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "为什么 UE 的 Actor 没有 Transform",
+  "url": "https://820-qqu.github.io/2026/12/02/ue-actor-no-transform/",
+  "image": "https://820-qqu.github.io/img/butterfly-icon.png",
+  "datePublished": "2026-12-02T04:52:00.000Z",
+  "dateModified": "2026-12-03T06:18:05.776Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "820-qqu",
+      "url": "https://820-qqu.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.ico"><link rel="canonical" href="https://820-qqu.github.io/2026/12/02/ue-actor-no-transform/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css?v=5.7.0"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        const data = { value }
+
+        if (ttl != null) {
+          data.expiry = Date.now() + ttl * 86400000
+        }
+
+        localStorage.setItem(key, JSON.stringify(data))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          theme === 'dark' ? activateDarkMode() : theme === 'light' ? activateLightMode() : null
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '为什么 UE 的 Actor 没有 Transform',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><meta name="generator" content="Hexo 8.1.2"><style>mjx-container[jax="SVG"] {
+  direction: ltr;
+}
+
+mjx-container[jax="SVG"] > svg {
+  overflow: visible;
+}
+
+mjx-container[jax="SVG"][display="true"] {
+  display: block;
+  text-align: center;
+  margin: 1em 0;
+}
+
+mjx-container[jax="SVG"][justify="left"] {
+  text-align: left;
+}
+
+mjx-container[jax="SVG"][justify="right"] {
+  text-align: right;
+}
+
+g[data-mml-node="merror"] > g {
+  fill: red;
+  stroke: red;
+}
+
+g[data-mml-node="merror"] > rect[data-background] {
+  fill: yellow;
+  stroke: none;
+}
+
+g[data-mml-node="mtable"] > line[data-line] {
+  stroke-width: 70px;
+  fill: none;
+}
+
+g[data-mml-node="mtable"] > rect[data-frame] {
+  stroke-width: 70px;
+  fill: none;
+}
+
+g[data-mml-node="mtable"] > .mjx-dashed {
+  stroke-dasharray: 140;
+}
+
+g[data-mml-node="mtable"] > .mjx-dotted {
+  stroke-linecap: round;
+  stroke-dasharray: 0,140;
+}
+
+g[data-mml-node="mtable"] > svg {
+  overflow: visible;
+}
+
+[jax="SVG"] mjx-tool {
+  display: inline-block;
+  position: relative;
+  width: 0;
+  height: 0;
+}
+
+[jax="SVG"] mjx-tool > mjx-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+mjx-tool > mjx-tip {
+  display: inline-block;
+  padding: .2em;
+  border: 1px solid #888;
+  font-size: 70%;
+  background-color: #F8F8F8;
+  color: black;
+  box-shadow: 2px 2px 5px #AAAAAA;
+}
+
+g[data-mml-node="maction"][data-toggle] {
+  cursor: pointer;
+}
+
+mjx-status {
+  display: block;
+  position: fixed;
+  left: 1em;
+  bottom: 1em;
+  min-width: 25%;
+  padding: .2em .4em;
+  border: 1px solid #888;
+  font-size: 90%;
+  background-color: #F8F8F8;
+  color: black;
+}
+
+foreignObject[data-mjx-xml] {
+  font-family: initial;
+  line-height: normal;
+  overflow: visible;
+}
+
+.MathJax path {
+  stroke-width: 3;
+}
+
+mjx-container[display="true"] {
+  overflow: auto hidden;
+}
+
+mjx-container[display="true"] + br {
+  display: none;
+}
+</style></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">7</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">17</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">9</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 主页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">820-qqu 的博客</span></a><a class="nav-page-title" href="/"><span class="site-name">为什么 UE 的 Actor 没有 Transform</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 主页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">为什么 UE 的 Actor 没有 Transform</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-02T04:52:00.000Z" title="发表于 2026-12-02 12:52:00">2026-12-02</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-03T06:18:05.776Z" title="更新于 2026-12-03 14:18:05">2026-12-03</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E8%99%9A%E5%B9%BB5/">虚幻5</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E8%99%9A%E5%B9%BB5/%E6%9E%B6%E6%9E%84/">架构</a></span></div><div class="meta-secondline"></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><p>《InsideUE4》里那个反直觉的决定：UE 的 Actor 不自带 Transform。这篇记的不是”它对不对”，而是它成立之后，账单落到了谁头上。</p>
+<span id="more"></span>
+
+<h2 id="导语：一个反直觉的决定"><a href="#导语：一个反直觉的决定" class="headerlink" title="导语：一个反直觉的决定"></a>导语：一个反直觉的决定</h2><p>《InsideUE4》第一篇讲了个今天看仍然很反直觉的事：在 UE 里，Actor 不自带 Transform。</p>
+<p>Unity 的 GameObject 自带，Godot 的 Node 自带，Cocos 的 CCNode 也自带。凭什么 UE 不带？</p>
+<p>原文的理由是那句 C++ 的老话——<strong>不为你不需要的东西付代价</strong>。GameMode、GameState、HUD、PlayerState 这些 Actor 压根不在场景里，凭什么让它们每个都背一个变换矩阵和一套逆矩阵？</p>
+<p>这个理由成立。而且原文举了个很有说服力的细节：UE 抠门到连一个布尔变量都要压缩成单个比特来省内存。</p>
+<p><strong>它成立之后，代价去哪儿了</strong>。</p>
+<p>结论：</p>
+<blockquote>
+<p>把 Transform 从 Actor 身上摘下来，省掉的是一个对象的内存和虚函数开销；<br>但省下来的开销不会凭空消失，它变成了<strong>每一次调用时的一句判空</strong>，和<strong>一条只活在工程师脑子里的不变量</strong>。</p>
+</blockquote>
+<p>零成本抽象不是免费的，它只是把账单从”运行时”挪到了”写代码的人身上”。</p>
+<hr>
+<h2 id="一、先承认原文是对的"><a href="#一、先承认原文是对的" class="headerlink" title="一、先承认原文是对的"></a>一、先承认原文是对的</h2><p>原文的逻辑链是三段：</p>
+<ol>
+<li>Actor 在 UE 里不是”3D 世界里的对象”，而是”世界里的种种元素”。原文点名了一串：AInfo 及其派生（AWorldSettings、AGameMode、AGameSession、APlayerState、AGameState）、AHUD、APlayerCameraManager。这些东西代表规则、状态、信息，它们不需要位置。</li>
+<li>不是每个 Actor 都需要位置，那就别让每个 Actor 都付位置的代价。</li>
+<li>于是 Transform 被封进 USceneComponent，谁需要谁挂；Actor 只在需要的时候指定一个 RootComponent。</li>
+</ol>
+<p>真正的取舍发生在第二步到第三步之间：<strong>既然位置是可选的，那”这个 Actor 有没有位置”就成了一个运行时才知道的事实。</strong></p>
+<hr>
+<h2 id="二、代价一：父子关系被外置，责任跟着一起外置了"><a href="#二、代价一：父子关系被外置，责任跟着一起外置了" class="headerlink" title="二、代价一：父子关系被外置，责任跟着一起外置了"></a>二、代价一：父子关系被外置，责任跟着一起外置了</h2><p>原文里有个细节很能说明问题：Actor 身上明明留着一个”子 Actor”列表的字段，但<strong>没有</strong>一个”添加子 Actor”的方法。</p>
+<p>想建立父子关系，只能从一个 Actor 的根，挂到另一个 Actor 的根上——UE 给这套操作起的名字叫”附加”（Attach），不叫”添加子节点”。</p>
+<p>而附加的过程是这样的：先确认自己有没有根组件，再看父方有没有默认的挂接点；两边都在，才真正连上。</p>
+<p>请注意”先确认自己有没有根组件”这一步。<strong>问题不在于它出现在这里，而在于它必须出现在这里。</strong></p>
+<p>因为 Transform 被摘走了，Actor 自己不再”知道”自己在空间里的位置。它只能把这件事委托给根组件，而根组件可能根本不存在。于是每一个和位置相关的操作，开头都得先问一句”你到底有没有”。</p>
+<p>原文对此有一句很轻描淡写的话：</p>
+<blockquote>
+<p>“所以更准确的说，其实是不同 Actor 的 SceneComponent 之间有父子关系，而 Actor 本身其实并不太关心。”</p>
+</blockquote>
+<p>这句话是对的，但它同时也解释了为什么 Actor 的接口里充满了”转发”：取位置是转发给根组件，设位置是转发给根组件，取旋转是转发，附加也是转发。接口挂在自己身上，数据住在别处。</p>
+<p><strong>转发不是设计失误，是代价。</strong> 你把数据放到了别处，就得在每次访问时支付对应代价。</p>
+<hr>
+<h2 id="三、代价二：不变量从类型系统，掉进了”判空”里"><a href="#三、代价二：不变量从类型系统，掉进了”判空”里" class="headerlink" title="三、代价二：不变量从类型系统，掉进了”判空”里"></a>三、代价二：不变量从类型系统，掉进了”判空”里</h2><p>原文贴出了这两个便利接口的实现，其中一个细节最值得注意：<strong>当根组件为空时，取位置的那个接口不报错，而是直接返回原点。</strong></p>
+<p>也就是说，一个没有根组件的 Actor，你问它在哪，它会回答你 (0, 0, 0)。它没撒谎——它确实没有位置，但它把这个”没有”编码成了一个看起来完全正常的值。</p>
+<p>这就是零成本抽象的典型手法：<strong>不额外引入一个”存在与否”的状态，用哨兵值顶上。</strong> 省掉的是一个布尔变量和一点内存，代价是调用者必须自己记得这个约定。</p>
+<p>于是那条不变量——“能进关卡的 Actor 一定有根组件”——从来没有被写进类型里。在 Actor 的定义里，根组件就是一个可以为空的普通指针：没有在类型上被标成”必须有”，也没有一种叫”有位置的 Actor”的特殊类型。</p>
+<p>类型系统在这里什么都没说。所有保障都是运行时的，每一处调用点各判一次空。</p>
+<blockquote>
+<p>我写这段的时候想到一个反例：如果我今天让你解释”一个 Actor 为什么能进关卡”，你会不会把”会 Tick””能被生成””能网络复制”也一起算进去？</p>
+</blockquote>
+<p>这恰恰是我自己做这份笔记时犯过的错：把”是不是 Actor”的门槛（会 Tick、能生成、能复制）和”能不能进空间”的门槛（有根组件）混成了一条。<strong>如果引擎把这两条写在一个地方——比如分成两种类型——这个错根本犯不出来。</strong></p>
+<hr>
+<h2 id="四、代价三：类爆炸被治好了，”组件爆炸”没人管"><a href="#四、代价三：类爆炸被治好了，”组件爆炸”没人管" class="headerlink" title="四、代价三：类爆炸被治好了，”组件爆炸”没人管"></a>四、代价三：类爆炸被治好了，”组件爆炸”没人管</h2><p>原文花了很大篇幅讲类爆炸：如果技能靠继承给，N 种技能就要 2 的 N 次方减 1 个类，3 种技能 7 个类，5 种技能 31 个类，而且”一个个也越来越胖”。</p>
+<p>组件方案把这个数压成了 N。这是真本事。</p>
+<p>但原文自己也留了一句：组件挂多了，”那其实也是使用问题，不是这套架构要解决的问题”。</p>
+<p><strong>装配自由度换来的是另一种失控</strong>：一个 Actor 上挂二三十个组件、彼此之间靠”按类型找组件”的接口互相找，这类代码在真实项目里并不罕见。</p>
+<p>原文的设计意图是把”技能”变成可组合的零件，但它没有回答一个问题：<strong>组合的边界在哪？</strong> 这个问题的答案，后来是在工程规范里补上的——组件尽量单一职责、组件之间尽量不互相引用、游戏逻辑尽量别写进组件里，原文末尾也提了这句。</p>
+<hr>
+<h2 id="五、三条路：UE-Unity-ECS"><a href="#五、三条路：UE-Unity-ECS" class="headerlink" title="五、三条路：UE / Unity / ECS"></a>五、三条路：UE / Unity / ECS</h2><p>把这三者放进同一张表，能看出分歧到底在哪：</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>UE（Actor + Component）</th>
+<th>Unity（GameObject）</th>
+<th>ECS（概念模型）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>实体自带 Transform</td>
+<td>否，在 RootComponent</td>
+<td>是，组件之一</td>
+<td>否，在数据里</td>
+</tr>
+<tr>
+<td>父子关系在哪</td>
+<td>SceneComponent 上</td>
+<td>Transform 层级</td>
+<td>不存在，靠 System 匹配</td>
+</tr>
+<tr>
+<td>逻辑写在哪</td>
+<td>Actor 和 Component 都有 Tick</td>
+<td>MonoBehaviour</td>
+<td>System</td>
+</tr>
+<tr>
+<td>组合方式</td>
+<td>挂组件</td>
+<td>挂组件</td>
+<td>数据集合被系统筛选</td>
+</tr>
+<tr>
+<td>实体身份</td>
+<td>可复制的网络身份</td>
+<td>仅运行时对象</td>
+<td>纯 ID</td>
+</tr>
+</tbody></table>
+<p>同样是”组合优于继承”，UE 和 ECS 走了两个方向：</p>
+<ul>
+<li>UE 把<strong>实体做厚</strong>：Actor 自己会 Tick、会复制、有生命周期，Component 也能跑逻辑。</li>
+<li>ECS 把<strong>实体做薄</strong>：Entity 只是一个 ID，逻辑全在 System 里，组件是纯数据。</li>
+</ul>
+</article><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Actor/">Actor</a><a class="post-meta__tags" href="/tags/%E7%BB%84%E4%BB%B6/">组件</a><a class="post-meta__tags" href="/tags/Transform/">Transform</a></div><div class="post-share"><div class="social-share" data-image="/img/butterfly-icon.png" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/2026/12/03/ue5-rpc-vs-replication/" title="RPC 与属性复制：为什么倒计时总慢一格"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">RPC 与属性复制：为什么倒计时总慢一格</div></div><div class="info-2"><div class="info-item-1">服务器一帧内 RPC 与属性谁先入包，决定了客户端为什么总是先拿到旧值；附三种修法和一个看起来能解决其实不行的做法。</div></div></div></a><a class="pagination-related" href="/2026/11/05/UE5-Dissolving-Effect/" title="虚幻5溶解材质效果"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">虚幻5溶解材质效果</div></div><div class="info-2"><div class="info-item-1">UE5 材质溶解效果的制作和思路</div></div></div></a></nav></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">820-qqu</div><div class="author-info-description">图形学与编程笔记</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">7</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">17</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">9</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/820-qqu"><i class="fab fa-github"></i><span>Follow Me</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">记录图形学与编程笔记。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%AF%BC%E8%AF%AD%EF%BC%9A%E4%B8%80%E4%B8%AA%E5%8F%8D%E7%9B%B4%E8%A7%89%E7%9A%84%E5%86%B3%E5%AE%9A"><span class="toc-number">1.</span> <span class="toc-text">导语：一个反直觉的决定</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%85%88%E6%89%BF%E8%AE%A4%E5%8E%9F%E6%96%87%E6%98%AF%E5%AF%B9%E7%9A%84"><span class="toc-number">2.</span> <span class="toc-text">一、先承认原文是对的</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E4%BB%A3%E4%BB%B7%E4%B8%80%EF%BC%9A%E7%88%B6%E5%AD%90%E5%85%B3%E7%B3%BB%E8%A2%AB%E5%A4%96%E7%BD%AE%EF%BC%8C%E8%B4%A3%E4%BB%BB%E8%B7%9F%E7%9D%80%E4%B8%80%E8%B5%B7%E5%A4%96%E7%BD%AE%E4%BA%86"><span class="toc-number">3.</span> <span class="toc-text">二、代价一：父子关系被外置，责任跟着一起外置了</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E4%BB%A3%E4%BB%B7%E4%BA%8C%EF%BC%9A%E4%B8%8D%E5%8F%98%E9%87%8F%E4%BB%8E%E7%B1%BB%E5%9E%8B%E7%B3%BB%E7%BB%9F%EF%BC%8C%E6%8E%89%E8%BF%9B%E4%BA%86%E2%80%9D%E5%88%A4%E7%A9%BA%E2%80%9D%E9%87%8C"><span class="toc-number">4.</span> <span class="toc-text">三、代价二：不变量从类型系统，掉进了”判空”里</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E4%BB%A3%E4%BB%B7%E4%B8%89%EF%BC%9A%E7%B1%BB%E7%88%86%E7%82%B8%E8%A2%AB%E6%B2%BB%E5%A5%BD%E4%BA%86%EF%BC%8C%E2%80%9D%E7%BB%84%E4%BB%B6%E7%88%86%E7%82%B8%E2%80%9D%E6%B2%A1%E4%BA%BA%E7%AE%A1"><span class="toc-number">5.</span> <span class="toc-text">四、代价三：类爆炸被治好了，”组件爆炸”没人管</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E4%B8%89%E6%9D%A1%E8%B7%AF%EF%BC%9AUE-Unity-ECS"><span class="toc-number">6.</span> <span class="toc-text">五、三条路：UE &#x2F; Unity &#x2F; ECS</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/03/ue5-blueprint-communication/" title="虚幻5 五种蓝图通信方式对比">虚幻5 五种蓝图通信方式对比</a><time datetime="2026-12-03T06:01:00.000Z" title="发表于 2026-12-03 14:01:00">2026-12-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/03/game-mode-game-state/" title="GameMode 与 GameState：职责、生命周期与复制边界">GameMode 与 GameState：职责、生命周期与复制边界</a><time datetime="2026-12-03T05:48:00.000Z" title="发表于 2026-12-03 13:48:00">2026-12-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/03/ue5-rpc-vs-replication/" title="RPC 与属性复制：为什么倒计时总慢一格">RPC 与属性复制：为什么倒计时总慢一格</a><time datetime="2026-12-03T05:46:00.000Z" title="发表于 2026-12-03 13:46:00">2026-12-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/02/ue-actor-no-transform/" title="为什么 UE 的 Actor 没有 Transform">为什么 UE 的 Actor 没有 Transform</a><time datetime="2026-12-02T04:52:00.000Z" title="发表于 2026-12-02 12:52:00">2026-12-02</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/11/05/UE5-Dissolving-Effect/" title="虚幻5溶解材质效果">虚幻5溶解材质效果</a><time datetime="2026-11-05T11:26:00.000Z" title="发表于 2026-11-05 19:26:00">2026-11-05</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 820-qqu</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 8.1.2</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.7.0</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.0"></script><script src="/js/main.js?v=5.7.0"></script><div class="js-pjax"></div><script id="canvas_nest" defer="defer" color="144,238,144" opacity="0.65" zIndex="-1" count="150" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script>(() => {
+  const option = {"data-domains":"820-qqu.github.io"}
+  const config = {"site_uv":false,"site_pv":false,"page_pv":false,"token":null}
+
+  const runTrack = () => {
+    if (typeof umami !== 'undefined' && typeof umami.track === 'function') {
+      umami.track(props => ({ ...props, url: window.location.pathname, title: GLOBAL_CONFIG_SITE.title }))
+    } else {
+      console.warn('Umami Analytics: umami.track is not available')
+    }
+  }
+
+  const loadUmamiJS = () => {
+    btf.getScript('https://cloud.umami.is/script.js', {
+      'data-website-id': 'b545a9e6-67a6-4a9b-909e-298c78f714ff',
+      'data-auto-track': 'false',
+      ...option
+    }).then(() => {
+      runTrack()
+    }).catch(error => {
+      console.error('Umami Analytics: Error loading script', error)
+    })
+  }
+
+  const extractValue = stat => (stat && typeof stat.value !== 'undefined') ? stat.value : stat
+
+  const getData = async (isPost) => {
+    try {
+      const now = Date.now()
+      const pathQuery = isPost ? `&url=${window.location.pathname}&path=${window.location.pathname}` : ''
+      const headers = {
+        'Accept': 'application/json',
+        [false ? 'Authorization' : 'x-umami-api-key']: false ? `Bearer ${config.token}` : config.token
+      }
+
+      const res = await fetch(`https://api.umami.is/v1/websites/b545a9e6-67a6-4a9b-909e-298c78f714ff/stats?startAt=0000000000&endAt=${now}${pathQuery}`, {
+        method: 'GET',
+        headers
+      })
+
+      if (!res.ok) {
+        throw new Error(`HTTP error! status: ${res.status}`)
+      }
+
+      return await res.json()
+    } catch (error) {
+      console.error('Umami Analytics: Failed to fetch data', error)
+      throw error
+    }
+  }
+
+  const insertData = async () => {
+    try {
+      const tasks = []
+
+      if (GLOBAL_CONFIG_SITE.pageType === 'post' && config.page_pv) {
+        tasks.push((async () => {
+          const pagePV = document.getElementById('umamiPV')
+          if (pagePV) {
+            const data = await getData(true)
+            if (data && data.pageviews) {
+              pagePV.textContent = extractValue(data.pageviews)
+            } else {
+              console.warn('Umami Analytics: Invalid page view data received')
+            }
+          }
+        })())
+      }
+
+      if (config.site_uv || config.site_pv) {
+        tasks.push((async () => {
+          const data = await getData(false)
+
+          if (config.site_uv) {
+            const siteUV = document.getElementById('umami-site-uv')
+            if (siteUV && data && data.visitors) {
+              siteUV.textContent = extractValue(data.visitors)
+            } else if (siteUV) {
+              console.warn('Umami Analytics: Invalid site UV data received')
+            }
+          }
+
+          if (config.site_pv) {
+            const sitePV = document.getElementById('umami-site-pv')
+            if (sitePV && data && data.pageviews) {
+              sitePV.textContent = extractValue(data.pageviews)
+            } else if (sitePV) {
+              console.warn('Umami Analytics: Invalid site PV data received')
+            }
+          }
+        })())
+      }
+
+      await Promise.all(tasks)
+    } catch (error) {
+      console.error('Umami Analytics: Failed to insert data', error)
+    }
+  }
+
+  btf.addGlobalFn('pjaxComplete', runTrack, 'umami_analytics_run_track')
+  btf.addGlobalFn('pjaxComplete', insertData, 'umami_analytics_insert')
+
+  loadUmamiJS()
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', insertData)
+  } else {
+    setTimeout(insertData, 100)
+  }
+})()</script></div></body></html>
